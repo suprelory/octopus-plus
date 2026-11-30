@@ -42,6 +42,7 @@ type checkinNotification struct {
 	Reason       string                    `json:"reason"`
 	Message      string                    `json:"message"`
 	Reward       string                    `json:"reward,omitempty"`
+	RewardUnit   string                    `json:"reward_unit,omitempty"`
 	FailureCount int                       `json:"failure_count"`
 	Balance      *float64                  `json:"balance,omitempty"`
 	Threshold    *float64                  `json:"threshold,omitempty"`
@@ -123,6 +124,9 @@ func (n *checkinNotifier) notify(site *model.Site, account *model.SiteAccount, r
 		FailureCount: account.CheckinFailureCount,
 		OccurredAt:   time.Now().UTC(),
 	}
+	if result.QuotaAwarded != nil {
+		event.RewardUnit = "USD"
+	}
 	if result.Status == model.SiteExecutionStatusFailed {
 		event.Event, event.Level, event.Title = "site_checkin_failed", "error", "签到失败"
 	} else if result.Status == model.SiteExecutionStatusSuccess && balance.ok && config.threshold > 0 && balance.balance < config.threshold {
@@ -133,6 +137,8 @@ func (n *checkinNotifier) notify(site *model.Site, account *model.SiteAccount, r
 		event.Event, event.Level, event.Title = "site_checkin_success", "info", "签到成功"
 		if result.Reason == model.SiteCheckinReasonAlreadyCheckedIn {
 			event.Title = "今日已签到"
+		} else if result.Reason == model.SiteCheckinReasonConfirmed {
+			event.Title = "已核实签到记录"
 		}
 		if balance.ok {
 			event.Balance = &balance.balance
@@ -227,7 +233,7 @@ func (n *checkinNotifier) deliver(target notify.Target, event checkinNotificatio
 		"详情：" + event.Message,
 	}
 	if event.Reward != "" {
-		lines = append(lines, "签到奖励："+event.Reward)
+		lines = append(lines, "签到奖励："+strings.TrimSpace(event.Reward+" "+event.RewardUnit))
 	}
 	if event.Balance != nil {
 		lines = append(lines, fmt.Sprintf("余额：%.4f USD", *event.Balance))

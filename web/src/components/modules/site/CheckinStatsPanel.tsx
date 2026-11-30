@@ -21,7 +21,7 @@ export function CheckinStatsPanel({ sites }: { sites: Site[] }) {
     const stats = query.data;
     const accounts = sites.filter(site => siteID === 'all' || String(site.id) === siteID)
         .flatMap(site => site.accounts.map(account => ({ id: account.id, name: `${site.name} / ${account.name}` })));
-    const number = (value: number) => format.number(value, { maximumFractionDigits: 6 });
+    const number = (value: number) => format.number(value, { maximumSignificantDigits: 16 });
     const metrics = stats ? [
         { key: 'today', value: stats.today_reward },
         { key: 'recent7', value: stats.recent_7_days_reward },

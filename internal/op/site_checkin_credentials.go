@@ -23,6 +23,11 @@ func SiteCheckinLinkedAccount(site *model.Site, account *model.SiteAccount, ctx 
 	if site.Platform != sourceSite.Platform || strings.TrimRight(site.BaseURL, "/") != strings.TrimRight(sourceSite.BaseURL, "/") {
 		return nil, fmt.Errorf("platform checkin must use the linked subscription site's platform and URL; update the checkin site settings")
 	}
+	if site.Platform == model.SitePlatformAnyRouter {
+		if _, err := source.AnyRouterCheckinToken(); err != nil {
+			return nil, err
+		}
+	}
 	if source.CredentialType != model.SiteCredentialTypeAccessToken && source.CredentialType != model.SiteCredentialTypeUsernamePassword {
 		return nil, fmt.Errorf("platform checkin requires a subscription account with an access token or username and password")
 	}
@@ -112,6 +117,13 @@ func validateSiteAccountCredentials(site *model.Site, account *model.SiteAccount
 	}
 	if account.CredentialType == model.SiteCredentialTypeCookie {
 		return fmt.Errorf("configure custom HTTP checkin to use a checkin site cookie")
+	}
+	if site.Platform == model.SitePlatformAnyRouter {
+		token, err := account.AnyRouterCheckinToken()
+		if err == nil {
+			account.AccessToken = token
+		}
+		return err
 	}
 	if site.Platform == model.SitePlatformAgentRouter && (account.CredentialType != model.SiteCredentialTypeUsernamePassword || strings.TrimSpace(account.Username) == "" || strings.TrimSpace(account.Password) == "") {
 		return fmt.Errorf("AgentRouter checkin requires a username/email and password")

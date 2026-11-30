@@ -56,6 +56,9 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 	requestClient.Transport = anyRouterSessionTransport{base: transport, session: session}
 	// The original client is shared by unrelated accounts and relay requests.
 	requestClient.Jar = nil
+	if session.tokenOnly {
+		requestClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	mergedHeaders := make(http.Header)
 	mergedHeaders.Set("User-Agent", anyRouterUserAgent)
 	mergedHeaders.Set("Accept", "application/json, text/plain, */*")
@@ -71,6 +74,10 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 		mergedHeaders.Set("Content-Type", "application/json")
 	}
 	for _, item := range siteRecord.CustomHeader {
+		// Both the public metadata read and private token requests use fixed authentication.
+		if session.tokenOnly && !strings.EqualFold(strings.TrimSpace(item.HeaderKey), "User-Agent") {
+			continue
+		}
 		if strings.TrimSpace(item.HeaderKey) != "" {
 			mergedHeaders.Set(strings.TrimSpace(item.HeaderKey), item.HeaderValue)
 		}
@@ -125,7 +132,11 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 
 		cookieHeader = session.cookieHeader(requestURI, baseCookie)
 
-		payload, responseErr := decodeSiteResponse(statusCode, respHeader, bodyBytes)
+		decode := decodeSiteResponse
+		if session.tokenOnly {
+			decode = decodeAnyRouterCheckinResponse
+		}
+		payload, responseErr := decode(statusCode, respHeader, bodyBytes)
 		if responseErr == nil {
 			return payload, cookieHeader, nil
 		}
@@ -133,7 +144,7 @@ func anyRouterRequestJSONWithCookies(ctx context.Context, siteRecord *model.Site
 		lastResponseErr = responseErr
 
 		text := strings.TrimSpace(string(bodyBytes))
-		if statusCode >= 200 && statusCode < 300 {
+		if statusCode >= 200 && statusCode < 300 && (!session.tokenOnly || method == http.MethodGet) {
 			if anyRouterIsShieldChallenge(respHeader.Get("Content-Type"), text) && cookieHeader != "" {
 				acwScV2 := anyRouterSolveAcwScV2(text)
 				if acwScV2 != "" {

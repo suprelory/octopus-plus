@@ -395,6 +395,29 @@ func (a *SiteAccount) Validate() error {
 	return nil
 }
 
+// AnyRouter's built-in check-in uses the personal access token and an explicit identity.
+func (a *SiteAccount) AnyRouterCheckinToken() (string, error) {
+	raw := a.AccessToken
+	token := strings.TrimSpace(raw)
+	if len(token) >= 7 && strings.EqualFold(token[:7], "Bearer ") {
+		token = strings.TrimSpace(token[7:])
+	}
+	name, _, hasEquals := strings.Cut(strings.ToLower(token), "=")
+	cookie := false
+	switch name {
+	case "session", "sessionid", "token", "auth_token", "access_token", "jwt", "jwt_token", "acw_tc", "acw_sc__v2", "cdn_sec_tc":
+		cookie = hasEquals
+	}
+	if a.CredentialType != SiteCredentialTypeAccessToken || token == "" || strings.EqualFold(token, "Bearer") ||
+		len(token) > 8192 || strings.ContainsAny(raw, "\r\n\t;") || cookie || strings.IndexFunc(token, func(r rune) bool { return r <= ' ' || r >= 127 }) >= 0 {
+		return "", fmt.Errorf("AnyRouter 签到需要个人设置中生成的 Access Token")
+	}
+	if a.PlatformUserID == nil || *a.PlatformUserID <= 0 {
+		return "", fmt.Errorf("AnyRouter 签到需要同一账号的正整数 Platform User ID（New-Api-User）")
+	}
+	return token, nil
+}
+
 func ValidateSiteCheckinCookie(cookie string) error {
 	if strings.TrimSpace(cookie) == "" {
 		return fmt.Errorf("checkin site cookie is required")

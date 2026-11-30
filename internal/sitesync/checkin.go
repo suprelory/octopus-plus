@@ -119,7 +119,7 @@ func runAccountCheckin(ctx context.Context, accountID int, trigger SiteBatchTrig
 	if result := checkinCapabilitySkip(siteRecord, allowVerify); result != nil {
 		return persistCheckinOutcome(ctx, siteRecord, account, trigger, started, result, "", false)
 	}
-	if pending := account.CheckinPending; pending != nil && (!siteRecord.CheckinHTTPEnabled || siteRecord.CheckinStatus == nil) &&
+	if pending := account.CheckinPending; pending != nil && !matchesStatusAdapter(siteRecord, pending) &&
 		(!pending.Finished || pending.Date == time.Now().In(resolveSiteCheckinWindow(siteRecord).location).Format("2006-01-02")) {
 		if isManualStatusCheckin(ctx) && !pending.Submitted && pending.Status != model.SiteExecutionStatusSuccess {
 			if err := resetUnsubmittedStatusCheckin(ctx, siteRecord, account); err != nil {
@@ -175,12 +175,12 @@ func runAccountCheckin(ctx context.Context, accountID int, trigger SiteBatchTrig
 		if !siteRecord.CheckinHTTPEnabled {
 			ctx = withAnyRouterSession(ctx, siteRecord, executionAccount)
 		}
-		if session := anyRouterSessionFromContext(ctx, siteRecord, executionAccount); session != nil && !siteRecord.CheckinHTTPEnabled {
+		if session := anyRouterSessionFromContext(ctx, siteRecord, executionAccount); session != nil && siteRecord.CheckinAdapter() == model.SiteCheckinAdapterAgentRouter {
 			original := *executionAccount
 			defer func() { session.persist(ctx, siteRecord, &original, accessToken) }()
 		}
 		originalToken := executionAccount.AccessToken
-		result, accessToken, runErr = checkinAccountState(ctx, siteRecord, executionAccount, func(token string) error {
+		result, accessToken, runErr = checkinAccountState(ctx, siteRecord, account, executionAccount, func(token string) error {
 			balanceBefore = fetchAccountBalanceBeforeCheckin(ctx, siteRecord, executionAccount, token)
 			// A challenge blocks this site's requests, including the check-in.
 			// Preserve the batch's existing stop/backoff behavior after one hit.
@@ -200,7 +200,7 @@ func runAccountCheckin(ctx context.Context, accountID int, trigger SiteBatchTrig
 			}
 		}
 	}
-	if runErr != nil {
+	if runErr != nil && result == nil {
 		result = &model.SiteCheckinResult{
 			Status:  model.SiteExecutionStatusFailed,
 			Reason:  string(siteBatchReason(sanitizeSiteError(runErr))),
@@ -209,7 +209,7 @@ func runAccountCheckin(ctx context.Context, accountID int, trigger SiteBatchTrig
 	} else if result == nil {
 		runErr = fmt.Errorf("checkin returned no result")
 		result = &model.SiteCheckinResult{Status: model.SiteExecutionStatusFailed, Reason: string(SiteBatchReasonInternalError), Message: runErr.Error()}
-	} else if result.Status == model.SiteExecutionStatusFailed {
+	} else if result.Status == model.SiteExecutionStatusFailed && runErr == nil {
 		runErr = newSiteBusinessError(result.Message)
 		if result.Reason == "" {
 			result.Reason = string(siteBatchReason(runErr))
@@ -328,14 +328,14 @@ func persistCheckinOutcome(ctx context.Context, siteRecord *model.Site, account 
 	}
 	result.Message = sanitizeCheckinText(result.Message, account, accessToken, siteRecord)
 	result.Reward = sanitizeCheckinText(result.Reward, account, accessToken, siteRecord)
-	if result.Status != model.SiteExecutionStatusSuccess || result.Reason == model.SiteCheckinReasonAlreadyCheckedIn {
+	if result.Status != model.SiteExecutionStatusSuccess || (result.Reason == model.SiteCheckinReasonAlreadyCheckedIn && result.QuotaAwarded == nil) {
 		result.Reward = ""
 	}
 	entry := model.SiteCheckinLog{
 		ID: snowflake.GenerateID(), SiteID: siteRecord.ID, AccountID: account.ID,
 		SiteName: siteRecord.Name, AccountName: account.Name, Platform: siteRecord.Platform,
 		Source: string(trigger), Status: result.Status, Reason: result.Reason,
-		Message: result.Message, Reward: result.Reward, DurationMs: finished.Sub(started).Milliseconds(),
+		Message: result.Message, Reward: result.Reward, QuotaAwarded: result.QuotaAwarded, DurationMs: finished.Sub(started).Milliseconds(),
 		StartedAt: started.UTC(), FinishedAt: finished.UTC(), BatchJobID: siteBatchTaskID(ctx),
 	}
 	if result.Workflow != nil {

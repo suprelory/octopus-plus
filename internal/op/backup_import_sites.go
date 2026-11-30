@@ -187,7 +187,7 @@ func (s *dbImportState) importAccounts() error {
 		}
 	}
 	for accountID, expected := range pendingWorkflows {
-		if expected.site.CheckinUseSubscriptionToken && expected.account.LinkedAccountID != nil {
+		if (expected.site.CheckinUseSubscriptionToken || expected.site.CheckinAdapter() == model.SiteCheckinAdapterAnyRouter) && expected.account.LinkedAccountID != nil {
 			linkedID, ok := accountIDMap[*expected.account.LinkedAccountID]
 			if !ok {
 				continue

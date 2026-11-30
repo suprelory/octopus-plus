@@ -169,7 +169,8 @@ func ensureAccountCheckinSchedule(ctx context.Context, siteRecord *model.Site, a
 		}
 		return nil, nil
 	}
-	if siteRecord.CheckinStatus != nil && account.CheckinPending != nil && !account.CheckinPending.Finished {
+	if pending := account.CheckinPending; pending != nil && !pending.Finished &&
+		(siteRecord.CheckinStatus != nil || pending.AnyRouter != nil && siteRecord.CheckinAdapter() == model.SiteCheckinAdapterAnyRouter) {
 		if account.NextAutoCheckinAt != nil {
 			return account.NextAutoCheckinAt, nil
 		}

@@ -17,6 +17,13 @@ import (
 
 type checkinTriggerKey struct{}
 
+func matchesStatusAdapter(site *model.Site, pending *model.SiteCheckinPending) bool {
+	if pending.AnyRouter != nil {
+		return site.CheckinAdapter() == model.SiteCheckinAdapterAnyRouter
+	}
+	return site.CheckinHTTPEnabled && site.CheckinStatus != nil
+}
+
 func checkinWorkflowFingerprint(site *model.Site, account *model.SiteAccount) string {
 	return site.CheckinWorkflowFingerprint(account)
 }
@@ -29,7 +36,7 @@ func checkinWithStatus(ctx context.Context, site *model.Site, account *model.Sit
 	if err := validateConfiguredCheckinCredentials(site, account, token); err != nil {
 		return nil, "", err
 	}
-	workflow, err := beginStatusCheckin(ctx, site, account, &config)
+	workflow, err := beginStatusCheckin(ctx, site, account, time.Duration(config.ConfirmTimeoutMinutes)*time.Minute, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -202,7 +209,7 @@ func waitCheckinStatus(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func beginStatusCheckin(ctx context.Context, site *model.Site, account *model.SiteAccount, config *model.SiteCheckinStatusConfig) (*model.SiteCheckinPending, error) {
+func beginStatusCheckin(ctx context.Context, site *model.Site, account *model.SiteAccount, timeout time.Duration, proof *model.AnyRouterCheckinProof) (*model.SiteCheckinPending, error) {
 	now := time.Now().UTC()
 	date := now.In(resolveSiteCheckinWindow(site).location).Format("2006-01-02")
 	if previous := account.CheckinPending; previous != nil && isManualStatusCheckin(ctx) && !previous.Submitted && previous.Status != model.SiteExecutionStatusSuccess {
@@ -233,7 +240,7 @@ func beginStatusCheckin(ctx context.Context, site *model.Site, account *model.Si
 		return previous, nil
 	}
 	workflow := &model.SiteCheckinPending{LogID: snowflake.GenerateID(), Date: date, StartedAt: now,
-		Deadline: now.Add(time.Duration(config.ConfirmTimeoutMinutes) * time.Minute), Fingerprint: checkinWorkflowFingerprint(site, account)}
+		Deadline: now.Add(timeout), Fingerprint: checkinWorkflowFingerprint(site, account), AnyRouter: proof}
 	trigger, _ := ctx.Value(checkinTriggerKey{}).(SiteBatchTrigger)
 	if trigger == "" {
 		trigger = SiteBatchTriggerManual
@@ -271,24 +278,30 @@ func beginStatusCheckin(ctx context.Context, site *model.Site, account *model.Si
 }
 
 func markStatusCheckinSubmitted(ctx context.Context, account *model.SiteAccount, workflow *model.SiteCheckinPending) error {
+	return reserveStatusCheckin(db.GetDB().WithContext(ctx), account, workflow)
+}
+
+func reserveStatusCheckin(tx *gorm.DB, account *model.SiteAccount, workflow *model.SiteCheckinPending) error {
 	// Read the persisted precheck state; BeforeUnchecked was only set in memory.
 	var current model.SiteAccount
-	if err := db.GetDB().WithContext(ctx).Select("id", "checkin_pending").First(&current, account.ID).Error; err != nil {
+	if err := tx.Select("id", "checkin_pending").First(&current, account.ID).Error; err != nil {
 		return err
 	}
 	if current.CheckinPending == nil || current.CheckinPending.LogID != workflow.LogID || current.CheckinPending.Submitted || current.CheckinPending.Finished {
 		return fmt.Errorf("checkin submission already reserved; retry to query its status")
 	}
 	old, _ := json.Marshal(current.CheckinPending)
-	workflow.Submitted = true
-	updated := db.GetDB().WithContext(ctx).Model(&model.SiteAccount{}).Where("id = ? AND checkin_pending = ?", account.ID, string(old)).
-		Select("checkin_pending").Updates(&model.SiteAccount{CheckinPending: workflow})
+	submitted := *workflow
+	submitted.Submitted = true
+	updated := tx.Model(&model.SiteAccount{}).Where("id = ? AND checkin_pending = ?", account.ID, string(old)).
+		Select("checkin_pending").Updates(&model.SiteAccount{CheckinPending: &submitted})
 	if updated.Error != nil {
 		return updated.Error
 	}
 	if updated.RowsAffected != 1 {
 		return fmt.Errorf("checkin submission already reserved; retry to query its status")
 	}
+	workflow.Submitted = true
 	return nil
 }
 
@@ -302,6 +315,11 @@ func persistStatusWorkflow(tx *gorm.DB, account *model.SiteAccount, result *mode
 	if current.CheckinPending == nil || current.CheckinPending.LogID != workflow.LogID ||
 		(current.CheckinPending.Finished && !(recovering && current.CheckinPending.Submitted && current.CheckinPending.Status == model.SiteExecutionStatusFailed)) ||
 		(current.CheckinPending.Submitted && !workflow.Submitted) {
+		return false, nil
+	}
+	if saved := current.CheckinPending.AnyRouter; saved != nil && workflow.AnyRouter != nil &&
+		(saved.ReceiptQuota != nil && workflow.AnyRouter.ReceiptQuota == nil || saved.Duplicate && !workflow.AnyRouter.Duplicate) {
+		// A concurrent verifier loaded its state before the receipt arrived.
 		return false, nil
 	}
 	saved, err := updateStatusCheckinLog(tx, entry, workflow)
@@ -323,7 +341,7 @@ func updateStatusCheckinLog(tx *gorm.DB, entry *model.SiteCheckinLog, workflow *
 		previousStatus = model.SiteExecutionStatusFailed
 	}
 	updated := tx.Model(&model.SiteCheckinLog{}).Where("id = ? AND account_id = ? AND site_id = ? AND status = ?", entry.ID, entry.AccountID, entry.SiteID, previousStatus).
-		Updates(map[string]any{"status": entry.Status, "reason": entry.Reason, "message": entry.Message, "reward": entry.Reward, "duration_ms": entry.DurationMs, "finished_at": entry.FinishedAt})
+		Updates(map[string]any{"status": entry.Status, "reason": entry.Reason, "message": entry.Message, "reward": entry.Reward, "quota_awarded": entry.QuotaAwarded, "duration_ms": entry.DurationMs, "finished_at": entry.FinishedAt})
 	return updated.RowsAffected > 0, updated.Error
 }
 

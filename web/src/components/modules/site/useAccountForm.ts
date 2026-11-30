@@ -17,6 +17,7 @@ import {
 import { translateSiteMessage } from './site-message';
 import {
     type SiteAccountFormState,
+    anyRouterCheckinToken,
     createAccountForm,
     createAccountUpdatePayload,
     createEmptyAccountForm,
@@ -41,6 +42,7 @@ export function useAccountForm({ site, account, onOpenChange }: {
             if (site?.kind === 'checkin') {
                 if (site.checkin_http_enabled) form.credential_type = site.checkin_use_subscription_token ? SiteCredentialType.LinkedAccount : SiteCredentialType.Cookie;
                 else if (site.linked_site_id || account.linked_account_id || account.credential_type === SiteCredentialType.LinkedAccount) form.credential_type = SiteCredentialType.LinkedAccount;
+                else if (site.platform === SitePlatform.AnyRouter) form.credential_type = SiteCredentialType.AccessToken;
             }
             return form;
         }
@@ -54,6 +56,8 @@ export function useAccountForm({ site, account, onOpenChange }: {
     const currentCredentialOptions = useMemo(
         () => site?.kind === 'checkin'
             ? site.checkin_http_enabled ? [useSubscriptionToken ? SiteCredentialType.LinkedAccount : SiteCredentialType.Cookie]
+                : currentPlatform === SitePlatform.AnyRouter && !site.linked_site_id && account?.credential_type !== SiteCredentialType.LinkedAccount
+                    ? [SiteCredentialType.AccessToken]
                 : site.linked_site_id || !account || account.credential_type === SiteCredentialType.LinkedAccount
                     ? [SiteCredentialType.LinkedAccount]
                     : credentialOptions(currentPlatform).filter((type) => currentPlatform === SitePlatform.AgentRouter
@@ -70,6 +74,9 @@ export function useAccountForm({ site, account, onOpenChange }: {
         }
         if (site?.checkin_http_enabled && linkedSite?.platform === SitePlatform.API) return [];
         return (linkedSite?.accounts ?? []).filter((item) => {
+            if (!site?.checkin_http_enabled && linkedSite?.platform === SitePlatform.AnyRouter) {
+                return item.credential_type === SiteCredentialType.AccessToken && (item.platform_user_id ?? 0) > 0 && !!anyRouterCheckinToken(item.access_token);
+            }
             if (!site?.checkin_http_enabled && linkedSite?.platform === SitePlatform.AgentRouter) {
                 return item.credential_type === SiteCredentialType.UsernamePassword;
             }
@@ -147,7 +154,8 @@ export function useAccountForm({ site, account, onOpenChange }: {
             const platformUserIDInput = shouldIncludePlatformUserID
                 ? accountForm.platform_user_id.trim()
                 : '';
-            if (shouldIncludePlatformUserID && currentPlatform === SitePlatform.NewAPI && !platformUserIDInput) {
+            const anyRouterCheckin = currentPlatform === SitePlatform.AnyRouter && site.kind === 'checkin' && !site.checkin_http_enabled && accountForm.credential_type === SiteCredentialType.AccessToken;
+            if (shouldIncludePlatformUserID && (currentPlatform === SitePlatform.NewAPI || anyRouterCheckin) && !platformUserIDInput) {
                 toast.error('请输入 Platform User ID');
                 return;
             }
@@ -158,7 +166,7 @@ export function useAccountForm({ site, account, onOpenChange }: {
             if (
                 shouldIncludePlatformUserID &&
                 parsedPlatformUserID !== null &&
-                (!Number.isInteger(parsedPlatformUserID) || parsedPlatformUserID <= 0)
+                (!Number.isSafeInteger(parsedPlatformUserID) || parsedPlatformUserID <= 0)
             ) {
                 toast.error('Platform User ID 必须是大于 0 的整数');
                 return;
@@ -172,10 +180,14 @@ export function useAccountForm({ site, account, onOpenChange }: {
                 return;
             }
 
-            const trimmedAccessToken =
+            const trimmedAccessToken = anyRouterCheckin ? anyRouterCheckinToken(accountForm.access_token) :
                 accountForm.credential_type === SiteCredentialType.AccessToken
                     ? accountForm.access_token.trim()
                     : '';
+            if (anyRouterCheckin && !trimmedAccessToken) {
+                toast.error('请输入 AnyRouter 个人设置中生成的 Access Token');
+                return;
+            }
             const trimmedAPIKey =
                 accountForm.credential_type === SiteCredentialType.APIKey
                     ? accountForm.api_key.trim()

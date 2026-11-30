@@ -47,12 +47,16 @@ export function credentialOptions(platform: SitePlatform) {
 }
 
 export function createEmptyAccountForm(site: SiteRecord): SiteAccountFormState {
+    let credentialType = defaultCredentialType(site.platform);
+    if (site.kind === 'checkin') {
+        credentialType = SiteCredentialType.LinkedAccount;
+        if (site.checkin_http_enabled && !site.checkin_use_subscription_token) credentialType = SiteCredentialType.Cookie;
+        else if (!site.checkin_http_enabled && !site.linked_site_id && site.platform === SitePlatform.AnyRouter) credentialType = SiteCredentialType.AccessToken;
+    }
     return {
         site_id: site.id,
         name: '',
-        credential_type: site.kind === 'checkin'
-            ? (site.checkin_http_enabled && !site.checkin_use_subscription_token ? SiteCredentialType.Cookie : SiteCredentialType.LinkedAccount)
-            : defaultCredentialType(site.platform),
+        credential_type: credentialType,
         username: '',
         password: '',
         access_token: '',
@@ -71,6 +75,13 @@ export function createEmptyAccountForm(site: SiteRecord): SiteAccountFormState {
         random_checkin: false,
         checkin_random_window_minutes: 120,
     };
+}
+
+export function anyRouterCheckinToken(raw: string): string {
+    const token = raw.trim().replace(/^Bearer +/i, '').trim();
+    if (/[\r\n\t;]/.test(raw) || !/^[!-~]{1,8192}$/.test(token) || /^Bearer$/i.test(token) ||
+        /^(?:session|sessionid|token|auth_token|access_token|jwt|jwt_token|acw_tc|acw_sc__v2|cdn_sec_tc)=/i.test(token)) return '';
+    return token;
 }
 
 export function createAccountForm(account: SiteAccount): SiteAccountFormState {

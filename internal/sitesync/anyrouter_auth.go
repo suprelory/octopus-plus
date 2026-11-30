@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/suprelory/octopus-plus/internal/apperror"
 	"github.com/suprelory/octopus-plus/internal/model"
 )
 
@@ -307,4 +308,33 @@ func anyRouterParseInt(value any) int {
 	default:
 		return 0
 	}
+}
+
+// Management reads may try another existing credential format after a definite auth mismatch.
+func anyRouterCanTryAlternativeAuth(err error) bool {
+	if err == nil || IsCloudflareProtectionError(err) {
+		return false
+	}
+	if isUnsupportedCheckinError(err) {
+		return true
+	}
+	if apperror.IsCode(err, CodeSiteUpstreamHTTPError) {
+		status := siteErrorStatusCode(err)
+		return status == http.StatusUnauthorized || status == http.StatusForbidden
+	}
+	if !apperror.IsCode(err, CodeSiteUpstreamBusinessError) {
+		return false
+	}
+	text := strings.ToLower(strings.TrimSpace(apperror.Message(err)))
+	for _, marker := range []string{"new-api-user", "access token", "unauthorized", "forbidden", "not login", "not logged", "invalid token", "session expired", "未登录", "未提供", "登录失效"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func anyRouterRequestMustStop(err error) bool {
+	status := siteErrorStatusCode(err)
+	return IsCloudflareProtectionError(err) || status == http.StatusTooManyRequests || status >= 500
 }

@@ -135,6 +135,7 @@ type SiteCheckinResult struct {
 	Reason             string                 `json:"reason"`
 	Message            string                 `json:"message"`
 	Reward             string                 `json:"reward,omitempty"`
+	QuotaAwarded       *int64                 `json:"quota_awarded,string,omitempty"`
 	Capability         *SiteCheckinCapability `json:"checkin_capability,omitempty"`
 	CapabilityEvidence SiteCheckinSupport     `json:"-"`
 	Workflow           *SiteCheckinPending    `json:"-"`

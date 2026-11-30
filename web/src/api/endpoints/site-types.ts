@@ -329,6 +329,7 @@ export type SiteCheckinResult = {
   reason?: string;
   message: string;
   reward?: string;
+  quota_awarded?: string;
 };
 
 export type AllAPIHubImportResult = {

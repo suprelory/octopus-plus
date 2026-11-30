@@ -37,6 +37,7 @@ export type SiteCheckinLog = {
   reason: string;
   message: string;
   reward: string;
+  quota_awarded?: string;
   duration_ms: number;
   started_at: string;
   finished_at: string;

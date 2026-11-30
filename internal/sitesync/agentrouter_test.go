@@ -156,8 +156,9 @@ func TestAgentRouterCheckinRequiresExplicitEvidence(t *testing.T) {
 				}
 			}))
 			defer server.Close()
+			account := &model.SiteAccount{CredentialType: model.SiteCredentialTypeUsernamePassword, Username: "user", Password: "password"}
 			result, _, err := checkinAccountState(context.Background(), &model.Site{Platform: model.SitePlatformAgentRouter, BaseURL: server.URL},
-				&model.SiteAccount{CredentialType: model.SiteCredentialTypeUsernamePassword, Username: "user", Password: "password"}, func(string) error {
+				account, account, func(string) error {
 					t.Error("login-triggered checkin must not take a post-login baseline")
 					return nil
 				})

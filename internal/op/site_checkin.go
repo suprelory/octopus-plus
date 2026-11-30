@@ -91,6 +91,8 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 	now = now.In(location)
 	stats := &model.SiteCheckinStats{BySite: make([]model.SiteCheckinSiteStats, 0), Timezone: location.String()}
 	bySite := make(map[int]*model.SiteCheckinSiteStats)
+	precisionBySite := make(map[int]int)
+	precision := 6
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	recent7Start := todayStart.AddDate(0, 0, -6)
 	recent30Start := todayStart.AddDate(0, 0, -29)
@@ -123,7 +125,7 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 		}
 		var entries []model.SiteCheckinLog
 		if err := query.Session(&gorm.Session{}).
-			Select("id", "site_id", "site_name", "status", "reason", "reward", "finished_at").
+			Select("id", "site_id", "site_name", "status", "reason", "reward", "quota_awarded", "finished_at").
 			Where("id > ? AND id <= ?", lastID, maxID).Order("id ASC").Limit(siteCheckinStatsBatchSize).Find(&entries).Error; err != nil {
 			return nil, fmt.Errorf("aggregate site checkin stats: %w", err)
 		}
@@ -160,7 +162,7 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 				siteStats.PendingCount++
 			}
 
-			if entry.Status != model.SiteExecutionStatusSuccess || entry.Reason == model.SiteCheckinReasonAlreadyCheckedIn {
+			if entry.Status != model.SiteExecutionStatusSuccess || entry.Reason == model.SiteCheckinReasonAlreadyCheckedIn || entry.Reason == model.SiteCheckinReasonConfirmed {
 				continue
 			}
 			if strings.TrimSpace(entry.Reward) == "" {
@@ -171,6 +173,11 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 			if !ok || math.IsInf(stats.TotalReward+reward, 0) {
 				stats.InvalidRewardCount++
 				continue
+			}
+			if entry.QuotaAwarded != nil {
+				_, fraction, _ := strings.Cut(entry.Reward, ".")
+				precisionBySite[entry.SiteID] = max(precisionBySite[entry.SiteID], len(fraction))
+				precision = max(precision, len(fraction))
 			}
 			stats.TotalReward += reward
 			siteStats.Reward += reward
@@ -212,7 +219,7 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 		}
 	}
 	for _, item := range bySite {
-		item.Reward = roundCheckinStat(item.Reward)
+		item.Reward = roundCheckinStat(item.Reward, max(6, precisionBySite[item.SiteID]))
 		stats.BySite = append(stats.BySite, *item)
 	}
 	sort.Slice(stats.BySite, func(i, j int) bool {
@@ -221,10 +228,10 @@ func siteCheckinStatsAt(ctx context.Context, filter SiteCheckinLogFilter, now ti
 		}
 		return stats.BySite[i].SiteID < stats.BySite[j].SiteID
 	})
-	stats.TodayReward = roundCheckinStat(stats.TodayReward)
-	stats.Recent7DaysReward = roundCheckinStat(stats.Recent7DaysReward)
-	stats.Recent30DaysReward = roundCheckinStat(stats.Recent30DaysReward)
-	stats.TotalReward = roundCheckinStat(stats.TotalReward)
+	stats.TodayReward = roundCheckinStat(stats.TodayReward, precision)
+	stats.Recent7DaysReward = roundCheckinStat(stats.Recent7DaysReward, precision)
+	stats.Recent30DaysReward = roundCheckinStat(stats.Recent30DaysReward, precision)
+	stats.TotalReward = roundCheckinStat(stats.TotalReward, precision)
 	return stats, nil
 }
 
@@ -240,9 +247,10 @@ func parseCheckinReward(raw string) (float64, bool) {
 	return reward, true
 }
 
-func roundCheckinStat(value float64) float64 {
-	if value > math.MaxFloat64/1_000_000 {
+func roundCheckinStat(value float64, precision int) float64 {
+	scale := math.Pow10(precision)
+	if math.IsInf(scale, 0) || value >= math.MaxFloat64/scale {
 		return value
 	}
-	return math.Round(value*1_000_000) / 1_000_000
+	return math.Round(value*scale) / scale
 }

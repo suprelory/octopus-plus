@@ -113,7 +113,7 @@ export function CheckinHistoryDialog({ sites, onOpenChange, batchJobID }: {
                       {t.has('reasons.' + entry.reason) ? <span className="block font-medium">{t('reasons.' + entry.reason)}</span> : null}
                       <span className="text-xs text-muted-foreground">{translateSiteMessage(locale, entry.message, allTranslations)}</span>
                     </td>
-                    <td className="max-w-36 break-words px-2 py-3">{entry.reward || (entry.reason === 'checked_in' ? t('unknownReward') : '—')}</td>
+                    <td className="max-w-36 break-words px-2 py-3">{entry.quota_awarded != null && entry.reward ? `${entry.reward} USD` : entry.reward || (entry.reason === 'checked_in' ? t('unknownReward') : '—')}</td>
                     <td className="whitespace-nowrap px-2 py-3 text-xs">{t('duration', { value: entry.duration_ms })}</td>
                   </tr>
                 ))}

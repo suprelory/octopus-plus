@@ -370,38 +370,49 @@ func TestCheckinStillRecordsOutcomeAfterSiteDeletion(t *testing.T) {
 	}
 }
 
-func TestAnyRouterChecksFallbacksBeforeRecordingUnsupported(t *testing.T) {
+func TestAnyRouterMonthlyPrecheckRefusesUnverifiedSubmissions(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		signInStatus int
-		body         string
-		want         model.SiteCheckinSupport
+		name, profile, status string
+		httpStatus            int
+		want                  model.SiteExecutionStatus
 	}{
-		{"fallback works", 200, `{"success":true}`, model.SiteCheckinSupportSupported},
-		{"fallback auth uncertain", 403, `{"message":"forbidden"}`, model.SiteCheckinSupportUnknown},
-		{"fallback null is uncertain", 200, "null", model.SiteCheckinSupportUnknown},
-		{"all routes absent", 404, `{"message":"not found"}`, model.SiteCheckinSupportUnsupported},
+		{"identity mismatch", `{"success":true,"data":{"id":7}}`, "", 200, model.SiteExecutionStatusFailed},
+		{"missing auth", `{"success":false,"message_key":"auth.access_token_invalid"}`, "", 200, model.SiteExecutionStatusFailed},
+		{"flag without record", "", `{"success":true,"data":{"stats":{"checked_in_today":true,"records":[]}}}`, 200, model.SiteExecutionStatusFailed},
+		{"invalid success", "", `{"success":"true","data":{"stats":{"checked_in_today":false,"records":[]}}}`, 200, model.SiteExecutionStatusFailed},
+		{"malformed record", "", `{"success":true,"data":{"stats":{"checked_in_today":false,"records":[{}]}}}`, 200, model.SiteExecutionStatusFailed},
+		{"account forbidden", "", `{"success":false}`, 403, model.SiteExecutionStatusFailed},
+		{"disabled", "", `{"success":false,"message_key":"check-in feature is not enabled"}`, 200, model.SiteExecutionStatusSkipped},
+		{"absent", "", `{"message":"not found"}`, 404, model.SiteExecutionStatusSkipped},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ctx := setupProjectTestDB(t)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected %s", r.Method)
+				}
 				switch r.URL.Path {
 				case "/api/user/self":
-					_, _ = w.Write([]byte(`{"success":true,"data":{"id":1}}`))
-				case "/api/user/sign_in":
-					w.WriteHeader(tc.signInStatus)
-					_, _ = w.Write([]byte(tc.body))
+					profile := tc.profile
+					if profile == "" {
+						profile = `{"success":true,"data":{"id":24680}}`
+					}
+					_, _ = w.Write([]byte(profile))
+				case anyRouterCheckinPath:
+					w.WriteHeader(tc.httpStatus)
+					_, _ = w.Write([]byte(tc.status))
 				default:
-					http.NotFound(w, r)
+					t.Errorf("unexpected request %s", r.URL.Path)
 				}
 			}))
 			defer server.Close()
-			result, _, err := checkinAccountState(context.Background(), &model.Site{Platform: model.SitePlatformAnyRouter, BaseURL: server.URL}, &model.SiteAccount{CredentialType: model.SiteCredentialTypeAccessToken, AccessToken: "fake-token"}, nil)
-			if tc.want == model.SiteCheckinSupportUnknown {
-				if err == nil || result != nil {
-					t.Fatalf("uncertain fallback decided support: %+v, %v", result, err)
-				}
-			} else if err != nil || result == nil || result.CapabilityEvidence != tc.want {
-				t.Fatalf("fallback result: %+v, %v", result, err)
+			_, account, _ := anyRouterFixture(t, ctx, server.URL, false)
+			result, err := CheckinAccount(ctx, account.ID)
+			if result == nil || result.Status != tc.want || result.Workflow.Submitted || (tc.want == model.SiteExecutionStatusFailed) != (err != nil) {
+				t.Fatalf("result=%+v, err=%v", result, err)
+			}
+			if (result.CapabilityEvidence == model.SiteCheckinSupportUnsupported) != (tc.want == model.SiteExecutionStatusSkipped) {
+				t.Fatalf("incorrect capability: %+v", result)
 			}
 		})
 	}

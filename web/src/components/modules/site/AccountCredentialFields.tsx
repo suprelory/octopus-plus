@@ -155,8 +155,8 @@ export function AccountCredentialFields({ accountForm, setAccountForm, currentPl
                                     {linkedAccounts.map((item) => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
                                 </SelectContent>
                             </Select>
-                            <p className="text-xs text-muted-foreground">{useSubscriptionToken ? '签到和状态查询使用此订阅账号的最新 Access Token 进行 Bearer 鉴权；令牌更新后自动生效，无需填写 Cookie。' : currentPlatform === SitePlatform.AgentRouter ? '使用此订阅账号的用户名／邮箱和密码登录，确认当日签到。' : '平台签到使用此订阅账号的最新 Access Token、用户 ID 或登录凭据。'}</p>
-                            {linkedAccounts.length === 0 ? <p className="text-xs text-amber-600">{useSubscriptionToken ? '请先关联 Sub2API 订阅站，并为订阅站添加 Access Token 账号。' : currentPlatform === SitePlatform.AgentRouter ? '请先关联 AgentRouter 订阅站，并为订阅站添加用户名 / 密码账号。' : '请先在签到站点设置中关联订阅站，并为订阅站添加 Access Token 或用户名 / 密码账号。'}</p> : null}
+                            <p className="text-xs text-muted-foreground">{useSubscriptionToken ? '签到和状态查询使用此订阅账号的最新 Access Token 进行 Bearer 鉴权；令牌更新后自动生效，无需填写 Cookie。' : currentPlatform === SitePlatform.AnyRouter ? '签到需要订阅账号的个人 Access Token 和同一账号的 Platform User ID。' : currentPlatform === SitePlatform.AgentRouter ? '使用此订阅账号的用户名／邮箱和密码登录，确认当日签到。' : '平台签到使用此订阅账号的最新 Access Token、用户 ID 或登录凭据。'}</p>
+                            {linkedAccounts.length === 0 ? <p className="text-xs text-amber-600">{useSubscriptionToken ? '请先关联 Sub2API 订阅站，并为订阅站添加 Access Token 账号。' : currentPlatform === SitePlatform.AnyRouter ? '请在关联的 AnyRouter 订阅账号中填写个人 Access Token 和数字用户 ID。' : currentPlatform === SitePlatform.AgentRouter ? '请先关联 AgentRouter 订阅站，并为订阅站添加用户名 / 密码账号。' : '请先在签到站点设置中关联订阅站，并为订阅站添加 Access Token 或用户名 / 密码账号。'}</p> : null}
                         </div>
                     ) : accountForm.credential_type === SiteCredentialType.UsernamePassword ? (
                         <motion.div
@@ -214,6 +214,7 @@ export function AccountCredentialFields({ accountForm, setAccountForm, currentPl
                                     <span className="font-medium">Access Token</span>
                                     <Input
                                         value={accountForm.access_token}
+                                        type={currentPlatform === SitePlatform.AnyRouter ? 'password' : 'text'}
                                         onChange={(event) =>
                                             setAccountForm((current) =>
                                                 current
@@ -291,10 +292,12 @@ export function AccountCredentialFields({ accountForm, setAccountForm, currentPl
                                             }
                                             placeholder="例如 11494"
                                             className="rounded-xl"
-                                            required={currentPlatform === SitePlatform.NewAPI}
+                                            required={currentPlatform === SitePlatform.NewAPI || (currentPlatform === SitePlatform.AnyRouter && currentCredentialOptions.length === 1)}
                                         />
                                         <span className="text-xs text-muted-foreground">
-                                            {currentPlatform === SitePlatform.AnyRouter || currentPlatform === SitePlatform.AgentRouter
+                                            {currentPlatform === SitePlatform.AnyRouter
+                                                ? 'AnyRouter 内置签到需要个人设置中生成的 Access Token，以及同一账号请求头 New-Api-User 中的数字 ID。'
+                                                : currentPlatform === SitePlatform.AgentRouter
                                                 ? '可选：填写浏览器请求头中的 New-API-User，减少身份探测；留空时尝试从登录凭据获取。'
                                                 : 'New API 站点同步 token、分组和签到时需要用户 ID。导入数据会尽量自动填充该值。'}
                                         </span>

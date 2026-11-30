@@ -145,7 +145,7 @@ func TestCheckinRewardParsingAndJSONNumbers(t *testing.T) {
 			t.Errorf("reward %q = %v, %v; want %v", value, got, ok, want)
 		}
 	}
-	if _, err := json.Marshal(roundCheckinStat(math.MaxFloat64)); err != nil {
+	if _, err := json.Marshal(roundCheckinStat(math.MaxFloat64, 6)); err != nil {
 		t.Fatalf("rounding produced an invalid JSON number: %v", err)
 	}
 }

@@ -74,15 +74,15 @@ func syncAccountState(ctx context.Context, siteRecord *model.Site, account *mode
 	}
 }
 
-func checkinAccountState(ctx context.Context, siteRecord *model.Site, account *model.SiteAccount, beforeCheckin func(string) error) (*model.SiteCheckinResult, string, error) {
-	if siteRecord == nil || account == nil {
+func checkinAccountState(ctx context.Context, siteRecord *model.Site, owner, account *model.SiteAccount, beforeCheckin func(string) error) (*model.SiteCheckinResult, string, error) {
+	if siteRecord == nil || owner == nil || account == nil {
 		return nil, "", fmt.Errorf("site or account is nil")
 	}
 	switch siteRecord.CheckinAdapter() {
 	case model.SiteCheckinAdapterHTTP:
 		return checkinConfiguredHTTP(ctx, siteRecord, account)
 	case model.SiteCheckinAdapterAnyRouter:
-		return checkinAnyRouter(ctx, siteRecord, account, beforeCheckin)
+		return checkinAnyRouter(ctx, siteRecord, owner, account)
 	case model.SiteCheckinAdapterAgentRouter:
 		// Login itself triggers check-in; a balance read after login is not a
 		// pre-check-in snapshot and must not be used to estimate the reward.

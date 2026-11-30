@@ -123,7 +123,7 @@ export function useSiteActions(setExpandedSiteIds: Dispatch<SetStateAction<Set<n
     setCheckinAccountIds((current) => new Set(current).add(account.id));
     try {
       const result = await checkinSiteAccount.mutateAsync(account.id);
-      const suffix = result.reward ? `，奖励：${result.reward}` : "";
+      const suffix = result.reward ? `，奖励：${result.reward}${result.quota_awarded != null ? " USD" : ""}` : "";
       const message = `${statusLabel(result.status)}：${result.message}${suffix}`;
       if (result.status === "failed") {
         toast.error(message);

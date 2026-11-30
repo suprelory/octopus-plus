@@ -3,6 +3,7 @@ package sitesync
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -58,7 +59,11 @@ func refreshAccountBalanceAfterCheckin(ctx context.Context, siteRecord *model.Si
 	if result.incomeKnown {
 		updates["today_income"] = result.todayIncome
 	}
-	saved := db.GetDB().WithContext(refreshCtx).Model(&model.SiteAccount{}).Where("id = ? AND site_id = ?", account.ID, siteRecord.ID).Updates(updates)
+	query := db.GetDB().WithContext(refreshCtx).Model(&model.SiteAccount{}).Where("id = ? AND site_id = ?", account.ID, siteRecord.ID)
+	if session := anyRouterSessionFromContext(ctx, siteRecord, account); session != nil && session.tokenOnly {
+		query = query.Where("credential_version = ? AND platform_user_id = ?", account.CredentialVersion, *account.PlatformUserID)
+	}
+	saved := query.Updates(updates)
 	if saved.Error != nil {
 		log.Warnf("could not save balance after checkin for account %d: %v", account.ID, saved.Error)
 		return siteBalanceFetchResult{}
@@ -89,6 +94,25 @@ func fetchSiteAccountBalanceResult(ctx context.Context, siteRecord *model.Site, 
 	}()
 	if siteRecord == nil || account == nil {
 		return siteBalanceFetchResult{}
+	}
+	if session := anyRouterSessionFromContext(ctx, siteRecord, account); session != nil && session.tokenOnly {
+		profile, err := anyRouterCheckinProfile(ctx, siteRecord, account, accessToken)
+		if err != nil {
+			return siteBalanceFetchResult{reason: "upstream_profile_unavailable", err: err}
+		}
+		quota := anyRouterInteger(profile["quota"])
+		if quota == nil {
+			return siteBalanceFetchResult{reason: "invalid_balance_fields"}
+		}
+		rate, _ := anyRouterCheckinRate(ctx, siteRecord, account).Float64()
+		used, usedKnown := balanceJSONNumber(profile["used_quota"])
+		income, incomeKnown := balanceJSONNumber(profile["today_income"])
+		balance := float64(*quota) / rate
+		if math.IsInf(balance, 0) {
+			return siteBalanceFetchResult{reason: "invalid_balance_number", err: errors.New("AnyRouter balance exceeds the supported range")}
+		}
+		used, income = used/rate, income/rate
+		return siteBalanceFetchResult{ok: true, balance: balance, usedKnown: usedKnown && !math.IsInf(used, 0), balanceUsed: used, incomeKnown: incomeKnown && !math.IsInf(income, 0), todayIncome: income}
 	}
 	switch siteRecord.Platform {
 	case model.SitePlatformOneAPI,

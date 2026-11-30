@@ -3,6 +3,7 @@ package sitesync
 import (
 	"context"
 	"maps"
+	"math/big"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -31,6 +32,8 @@ type anyRouterSession struct {
 	replaced   *cookiejar.Jar
 	cookieAuth string
 	secrets    map[string]struct{}
+	tokenOnly  bool
+	quotaRate  *big.Rat // Shared by the reward and balance reads of one check-in.
 }
 
 func newAnyRouterSession(site *model.Site, account *model.SiteAccount) *anyRouterSession {
@@ -158,6 +161,16 @@ func (s *anyRouterSession) cookieHeader(u *url.URL, base string) string {
 func (s *anyRouterSession) receiveCookies(u *url.URL, cookies []*http.Cookie) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.tokenOnly {
+		filtered := make([]*http.Cookie, 0, len(cookies))
+		for _, cookie := range cookies {
+			switch cookie.Name {
+			case "acw_tc", "cdn_sec_tc", "acw_sc__v2":
+				filtered = append(filtered, cookie)
+			}
+		}
+		cookies = filtered
+	}
 	s.cookies.SetCookies(u, cookies)
 	markers := make([]*http.Cookie, 0, len(cookies))
 	for _, cookie := range cookies {

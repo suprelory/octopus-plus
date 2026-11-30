@@ -114,6 +114,10 @@ func (s *Site) CheckinConfigFingerprint() string {
 		UseSubscriptionToken   bool                     `json:",omitempty"`
 	}{s.Platform, s.BaseURL, s.CheckinHTTPEnabled, s.CheckinHTTPMethod, s.CheckinHTTPPath, s.CheckinHTTPBody, s.CheckinHTTPHeaders, s.CustomHeader, s.ProxyMode, s.ProxyConfigID, s.LinkedSiteID, s.CheckinStatus, s.CheckinUseSubscriptionToken}
 	payload, _ := json.Marshal(config)
+	if s.CheckinAdapter() == SiteCheckinAdapterAnyRouter {
+		// Verdicts from the former cookie/sign_in adapter do not describe this endpoint.
+		payload = append(payload, "/api/user/checkin?month="...)
+	}
 	digest := sha256.Sum256(payload)
 	return hex.EncodeToString(digest[:])
 }

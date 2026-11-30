@@ -43,9 +43,14 @@ func TestAnyRouterSessionsAreIsolated(t *testing.T) {
 		go func(id int) {
 			defer workers.Done()
 			account := &model.SiteAccount{CredentialType: model.SiteCredentialTypeAccessToken, AccessToken: fmt.Sprintf("session=original-%d", id), PlatformUserID: &id}
-			result, _, err := checkinAnyRouter(context.Background(), &model.Site{Platform: model.SitePlatformAnyRouter, BaseURL: server.URL}, account, nil)
-			if err != nil || result == nil || result.Status != model.SiteExecutionStatusSuccess {
-				t.Errorf("account %d: result=%+v err=%v", id, result, err)
+			site := &model.Site{Platform: model.SitePlatformAnyRouter, BaseURL: server.URL}
+			ctx := withAnyRouterSession(context.Background(), site, account)
+			actual, err := anyRouterDiscoverUserID(ctx, site, account, account.AccessToken)
+			if err == nil && actual == id {
+				_, _, err = anyRouterRequestJSONWithCookies(ctx, site, http.MethodGet, server.URL+"/api/token/", nil, anyRouterAuthHeaders(account.AccessToken, id), account)
+			}
+			if err != nil || actual != id {
+				t.Errorf("account %d: id=%d err=%v", id, actual, err)
 			}
 		}(id)
 	}
@@ -101,15 +106,15 @@ func TestAnyRouterSessionSavePreservesCredentialEdits(t *testing.T) {
 			ctx := setupProjectTestDB(t)
 			var sourceID int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/user/sign_in" {
-					// Simulate a user replacing credentials while the POST is in flight.
+				if r.URL.Path == "/api/user/self" {
+					// Simulate a user replacing credentials during a management read.
 					if err := db.GetDB().Model(&model.SiteAccount{}).Where("id = ?", sourceID).Updates(map[string]any{
 						"access_token": "session=manual-replacement", "platform_user_id": 99999, "credential_version": 1,
 					}).Error; err != nil {
 						t.Error(err)
 					}
 					w.Header().Add("Set-Cookie", "session=old-operation-result; Path=/")
-					_, _ = w.Write([]byte(`{"success":true}`))
+					_, _ = w.Write([]byte(`{"success":true,"data":{"id":24680}}`))
 					return
 				}
 				_, _ = w.Write([]byte(`{"success":true,"data":{"id":24680,"quota":100000,"used_quota":0,"today_income":0}}`))
@@ -130,10 +135,17 @@ func TestAnyRouterSessionSavePreservesCredentialEdits(t *testing.T) {
 			if err := db.GetDB().Model(source).Updates(map[string]any{"access_token": "session=old", "platform_user_id": 24680}).Error; err != nil {
 				t.Fatal(err)
 			}
-			result, err := CheckinAccount(ctx, account.ID)
-			if err != nil || result.Status != model.SiteExecutionStatusSuccess {
-				t.Fatalf("result=%+v err=%v", result, err)
+			site.Platform = model.SitePlatformAnyRouter
+			source, err := op.SiteAccountGet(sourceID, ctx)
+			if err != nil {
+				t.Fatal(err)
 			}
+			original := *source
+			ctx = withAnyRouterSession(ctx, site, source)
+			if _, err := anyRouterDiscoverUserID(ctx, site, source, source.AccessToken); err != nil {
+				t.Fatal(err)
+			}
+			anyRouterSessionFromContext(ctx, site, source).persist(ctx, site, &original, source.AccessToken)
 			saved, err := op.SiteAccountGet(source.ID, ctx)
 			if err != nil || saved.AccessToken != "session=manual-replacement" || firstManagedPlatformUserID(saved) != 99999 {
 				t.Fatal("in-flight operation overwrote the manual credential edit")

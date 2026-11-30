@@ -35,19 +35,34 @@ type SiteCheckinStatusConfig struct {
 // failure may be replaced by a new attempt while keeping its historical log.
 // Neither raw responses nor credentials are stored here.
 type SiteCheckinPending struct {
-	LogID           int64               `json:"log_id,string"`
-	Date            string              `json:"date"`
-	Fingerprint     string              `json:"fingerprint"`
-	StartedAt       time.Time           `json:"started_at"`
-	Deadline        time.Time           `json:"deadline"`
-	BeforeUnchecked bool                `json:"before_unchecked"`
-	Submitted       bool                `json:"submitted"`
-	Finished        bool                `json:"finished"`
-	Status          SiteExecutionStatus `json:"status"`
-	Reason          string              `json:"reason"`
+	LogID           int64                  `json:"log_id,string"`
+	Date            string                 `json:"date"`
+	Fingerprint     string                 `json:"fingerprint"`
+	StartedAt       time.Time              `json:"started_at"`
+	Deadline        time.Time              `json:"deadline"`
+	BeforeUnchecked bool                   `json:"before_unchecked"`
+	Submitted       bool                   `json:"submitted"`
+	Finished        bool                   `json:"finished"`
+	Status          SiteExecutionStatus    `json:"status"`
+	Reason          string                 `json:"reason"`
+	AnyRouter       *AnyRouterCheckinProof `json:"anyrouter,omitempty"`
+}
+
+// The dated receipt is useful only for the credential version that submitted it.
+type AnyRouterCheckinProof struct {
+	UserID            int    `json:"user_id"`
+	CredentialVersion int64  `json:"credential_version"`
+	ReceiptQuota      *int64 `json:"receipt_quota,omitempty"`
+	Duplicate         bool   `json:"duplicate,omitempty"`
 }
 
 func (s *Site) CheckinWorkflowFingerprint(account *SiteAccount) string {
+	if s.CheckinAdapter() == SiteCheckinAdapterAnyRouter {
+		// A token rotation or timezone edit can still verify the original month.
+		payload, _ := json.Marshal([]any{SiteCheckinAdapterAnyRouter, s.BaseURL, account.LinkedAccountID, account.PlatformUserID})
+		digest := sha256.Sum256(payload)
+		return hex.EncodeToString(digest[:])
+	}
 	var credential any = account.Cookie
 	if s.CheckinUseSubscriptionToken {
 		// Refreshing the same subscription account's token must not interrupt
